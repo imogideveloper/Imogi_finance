@@ -179,6 +179,7 @@ function render(state, data) {
 	render_pnl(state, data);
 	render_piutang(state, data);
 	render_aging(state, data);
+	render_hutang(state, data);
 	render_pipeline(state, data);
 	render_rute(state, data);
 }
@@ -387,6 +388,58 @@ function render_aging(state, data) {
 }
 
 // ---------------------------------------------------------------------
+// Hutang supplier belum lunas
+// ---------------------------------------------------------------------
+function render_hutang(state, data) {
+	const rows = data.hutang_per_supplier || [];
+
+	state.$wrap.find("#sd-hutang-total").text(
+		`Total ${fmt_rupiah(data.hutang_total)} · ${data.hutang_supplier_count} supplier`
+	);
+
+	if (!rows.length) {
+		state.$wrap.find("#sd-hutang-body").html('<div class="sd-empty">Tidak ada hutang supplier terbuka.</div>');
+		state.$wrap.find("#sd-hutang-footnote").text("");
+		return;
+	}
+
+	const max = Math.max(...rows.map((r) => r.amount), 1);
+	const html = rows.map((r) => `
+		<div class="sd-hutang-row"${r.supplier ? ` tabindex="0" role="button" data-supplier="${frappe.utils.escape_html(r.supplier)}"` : ""}>
+			<div class="sd-hutang-top">
+				<span class="sd-hutang-name" title="${frappe.utils.escape_html(r.supplier_name)}">${frappe.utils.escape_html(r.supplier_name)}</span>
+				<span class="sd-hutang-amount">${fmt_rupiah(r.amount)}</span>
+			</div>
+			<div class="sd-bar-track sd-bar-track-wide"><div class="sd-bar-fill sd-c-red" style="width:${r.amount / max * 100}%"></div></div>
+			<div class="sd-hutang-foot">
+				<span>${r.count} invoice</span>
+				${r.overdue ? `<span class="sd-pill sd-pill-red">${r.overdue} jatuh tempo</span>` : ""}
+			</div>
+		</div>
+	`).join("");
+
+	state.$wrap.find("#sd-hutang-body").html(html)
+		.find("[data-supplier]")
+		.on("click", function () {
+			// route_options is how the desk list view accepts operator filters like [">", 0]
+			frappe.route_options = { supplier: $(this).data("supplier"), outstanding_amount: [">", 0] };
+			frappe.set_route("List", "Purchase Invoice");
+		})
+		.on("keydown", function (e) {
+			if (e.key === "Enter" || e.key === " ") {
+				e.preventDefault();
+				$(this).trigger("click");
+			}
+		});
+
+	const shown = rows.length;
+	const total = data.hutang_supplier_count;
+	state.$wrap.find("#sd-hutang-footnote").text(
+		total > shown ? `Menampilkan ${shown} dari ${total} supplier — sisanya cek di laporan Accounts Payable.` : ""
+	);
+}
+
+// ---------------------------------------------------------------------
 // Pipeline
 // ---------------------------------------------------------------------
 function render_pipeline(state, data) {
@@ -517,6 +570,16 @@ function get_shell() {
 							<span class="sd-muted" id="sd-aging-total"></span>
 						</div>
 						<div id="sd-aging-body"></div>
+					</div>
+				</div>
+				<div class="sd-grid-1">
+					<div class="sd-card">
+						<div class="sd-card-head">
+							<span>HUTANG SUPPLIER BELUM LUNAS</span>
+							<span class="sd-muted" id="sd-hutang-total"></span>
+						</div>
+						<div id="sd-hutang-body"></div>
+						<div class="sd-footnote" id="sd-hutang-footnote"></div>
 					</div>
 				</div>
 			</div>
@@ -662,6 +725,17 @@ const DASHBOARD_CSS = `
 		.sd-rute-amount { font-size: 12px; font-weight: 700; }
 		.sd-rute-label { font-size: 11px; color: #9a9188; margin-top: 4px; }
 
+		.sd-grid-1 { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 16px; }
+		.sd-hutang-row { margin-bottom: 14px; }
+		.sd-hutang-row:last-child { margin-bottom: 0; }
+		.sd-hutang-row[data-supplier] { cursor: pointer; }
+		.sd-hutang-row[data-supplier]:hover .sd-hutang-name,
+		.sd-hutang-row[data-supplier]:focus-visible .sd-hutang-name { color: #2f6fed; }
+		.sd-hutang-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+		.sd-hutang-name { font-size: 12px; font-weight: 600; color: #262321; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.sd-hutang-amount { font-size: 12px; font-weight: 700; white-space: nowrap; }
+		.sd-hutang-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #9a9188; margin-top: 4px; }
+
 		@media (max-width: 900px) {
 			.sd-kpi-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
 			.sd-grid-2 { grid-template-columns: 1fr; }
@@ -748,6 +822,14 @@ const PDF_CSS = `
 		.sd-rute-top { text-align: right; margin-bottom: 4px; }
 		.sd-rute-amount { font-size: 12px; font-weight: 700; }
 		.sd-rute-label { font-size: 11px; color: #9a9188; margin-top: 4px; }
+		.sd-grid-1 { display: block; margin-top: 16px; }
+		.sd-grid-1 > .sd-card { display: block; width: auto; }
+		.sd-hutang-row { margin-bottom: 14px; }
+		.sd-hutang-top { display: table; width: 100%; margin-bottom: 4px; }
+		.sd-hutang-name { display: table-cell; text-align: left; font-size: 12px; font-weight: 600; color: #262321; }
+		.sd-hutang-amount { display: table-cell; text-align: right; font-size: 12px; font-weight: 700; white-space: nowrap; }
+		.sd-hutang-foot { font-size: 11px; color: #9a9188; margin-top: 4px; }
+		.sd-hutang-foot .sd-pill { margin-left: 8px; }
 	`;
 
 function inject_styles() {

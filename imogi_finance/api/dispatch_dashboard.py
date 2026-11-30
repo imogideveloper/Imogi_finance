@@ -60,6 +60,7 @@ def get_dashboard_data(period_type="all", period_date=None, period_year=None, pe
 	period = _resolve_period(period_type, period_date, cint(period_year), cint(period_month), cint(period_week), today)
 
 	piutang = _get_piutang(period["start"], period["end"])
+	hutang = _get_hutang_supplier(period["start"], period["end"])
 	uang_jalan = _get_uang_jalan_per_rute(period["start"], period["end"])
 	approval = _get_approval_pending(period["start"], period["end"])
 	kpi = _get_kpi(period["start"], period["end"], period["prev_start"], period["prev_end"], piutang, uang_jalan, approval)
@@ -77,6 +78,10 @@ def get_dashboard_data(period_type="all", period_date=None, period_year=None, pe
 		"piutang_list": piutang["list"],
 		"piutang_aging": piutang["aging"],
 		"piutang_total": piutang["total"],
+		"hutang_per_supplier": hutang["rows"],
+		"hutang_total": hutang["total"],
+		"hutang_supplier_count": hutang["supplier_count"],
+		"hutang_count": hutang["count"],
 		"pipeline": pipeline,
 		"uang_jalan_per_rute": uang_jalan["rows"],
 		"uang_jalan_total": uang_jalan["total"],
@@ -384,6 +389,53 @@ def _get_piutang(period_start=None, period_end=None):
 	enriched.sort(key=lambda x: x["nilai"], reverse=True)
 	total = sum(e["nilai"] for e in enriched)
 	return {"list": enriched[:10], "aging": aging, "total": total, "count": len(enriched)}
+
+
+def _get_hutang_supplier(period_start=None, period_end=None):
+	"""Real Accounts Payable: submitted Purchase Invoices still carrying an outstanding
+	balance, grouped per supplier. The mirror image of _get_piutang - money already
+	committed to suppliers (uang jalan, operasional, sparepart) but not paid out yet.
+
+	Keyed off outstanding_amount, never the `status` field: events/payment_entry.py
+	rewrites Purchase Invoice.status back to "Unpaid" for bank payments awaiting
+	reconciliation, so a status-based filter would double-count invoices that are in
+	fact already settled."""
+	rows = frappe.get_all(
+		"Purchase Invoice",
+		filters={
+			"docstatus": 1,
+			"outstanding_amount": [">", 0],
+			**_period_date_filter(period_start, period_end, fieldname="posting_date"),
+		},
+		fields=["name", "supplier", "supplier_name", "outstanding_amount", "due_date"],
+	)
+
+	today = getdate(nowdate())
+	by_supplier = {}
+	for r in rows:
+		# Keyed by supplier id so a dashboard row can drill into a filtered list view;
+		# supplier_name is only what gets displayed.
+		key = r.supplier or r.supplier_name or ""
+		bucket = by_supplier.setdefault(key, {
+			"supplier": key,
+			"supplier_name": r.supplier_name or r.supplier or "Supplier belum diisi",
+			"count": 0,
+			"amount": 0,
+			"overdue": 0,
+		})
+		bucket["count"] += 1
+		bucket["amount"] += flt(r.outstanding_amount)
+		if r.due_date and getdate(r.due_date) < today:
+			bucket["overdue"] += 1
+
+	rows_sorted = sorted(by_supplier.values(), key=lambda x: x["amount"], reverse=True)
+	total = sum(r["amount"] for r in rows_sorted)
+	return {
+		"rows": rows_sorted[:5],
+		"total": total,
+		"supplier_count": len(rows_sorted),
+		"count": len(rows),
+	}
 
 
 def _get_pipeline(period_start, period_end, approval):
