@@ -2886,7 +2886,7 @@
   "modified": "2026-08-19 00:00:00.000000",
   "module": null,
   "name": "Purchase Order-custom_payment_status",
-  "no_copy": 0,
+  "no_copy": 1,
   "non_negative": 0,
   "options": null,
   "permlevel": 0,

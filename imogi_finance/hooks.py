@@ -518,6 +518,7 @@ doc_events = {
         "validate": [
             "imogi_finance.events.transaction_price_lock.validate_no_price_change",
             "imogi_finance.events.purchase_order_towing.sync_nomor_rangka_filter",
+            "imogi_finance.purchase_order_payment_status.set_payment_status_on_save",
         ],
         "after_insert": [
             "imogi_finance.events.purchase_order_towing.after_insert",

@@ -2,30 +2,15 @@ import frappe
 from frappe.utils import flt
 
 
-def update_purchase_order_payment_status(purchase_order_name: str):
-    if not purchase_order_name:
-        return
+def _compute_payment_status(purchase_order_name: str, docstatus: int) -> str:
+    """Payment status a Purchase Order should be showing right now.
 
-    po = frappe.db.get_value(
-        "Purchase Order",
-        purchase_order_name,
-        ["name", "docstatus"],
-        as_dict=True
-    )
-
-    if not po:
-        return
-
+    Pure read - never writes. Callers decide whether the result goes to the database,
+    to the in-memory document, or both.
+    """
     # Kalau PO cancel
-    if po.docstatus == 2:
-        frappe.db.set_value(
-            "Purchase Order",
-            purchase_order_name,
-            "custom_payment_status",
-            "Cancelled",
-            update_modified=False
-        )
-        return
+    if docstatus == 2:
+        return "Cancelled"
 
     # Ambil semua Purchase Invoice yang linked ke Purchase Order
     invoices = frappe.db.sql("""
@@ -45,26 +30,42 @@ def update_purchase_order_payment_status(purchase_order_name: str):
 
     # Belum ada invoice
     if not invoices:
-        payment_status = "Draft"
-    else:
-        total_grand = 0
-        total_outstanding = 0
+        return "Draft"
 
-        for inv in invoices:
-            total_grand += flt(inv.grand_total)
-            total_outstanding += flt(inv.outstanding_amount)
+    total_grand = 0
+    total_outstanding = 0
 
-        paid_amount = total_grand - total_outstanding
-        tolerance = 1.0
+    for inv in invoices:
+        total_grand += flt(inv.grand_total)
+        total_outstanding += flt(inv.outstanding_amount)
 
-        if total_grand > 0 and total_outstanding <= 0:
-            payment_status = "Paid"
-        elif paid_amount <= tolerance:
-            payment_status = "PI Created"
-        elif total_outstanding < total_grand:
-            payment_status = "Partial Paid"
-        else:
-            payment_status = "PI Created"
+    paid_amount = total_grand - total_outstanding
+    tolerance = 1.0
+
+    if total_grand > 0 and total_outstanding <= 0:
+        return "Paid"
+    if paid_amount <= tolerance:
+        return "PI Created"
+    if total_outstanding < total_grand:
+        return "Partial Paid"
+    return "PI Created"
+
+
+def update_purchase_order_payment_status(purchase_order_name: str):
+    if not purchase_order_name:
+        return
+
+    po = frappe.db.get_value(
+        "Purchase Order",
+        purchase_order_name,
+        ["name", "docstatus"],
+        as_dict=True
+    )
+
+    if not po:
+        return
+
+    payment_status = _compute_payment_status(purchase_order_name, po.docstatus)
 
     frappe.db.set_value(
         "Purchase Order",
@@ -74,9 +75,35 @@ def update_purchase_order_payment_status(purchase_order_name: str):
         update_modified=False
     )
 
+    return payment_status
+
+
+def set_payment_status_on_save(doc, method=None):
+    """Recompute custom_payment_status as part of the draft's own save.
+
+    Everywhere else this field is written with frappe.db.set_value(), which updates the
+    database row but never the in-memory document. That is what makes duplicating a
+    cancelled PO go wrong: frappe.copy_doc() hands the new draft a stale "Cancelled",
+    after_insert quietly corrects the database to "Draft" while the open form still shows
+    "Cancelled", and the next Ctrl+S on that form writes "Cancelled" straight back in.
+    Computing the value here makes whatever gets saved authoritative.
+
+    Drafts only - the field is not allow_on_submit, so assigning to it while validating a
+    submitted document would trip Frappe's update-after-submit guard.
+    """
+    if doc.docstatus != 0:
+        return
+
+    doc.custom_payment_status = _compute_payment_status(doc.name, doc.docstatus)
+
 
 def update_from_purchase_order(doc, method=None):
-    update_purchase_order_payment_status(doc.name)
+    payment_status = update_purchase_order_payment_status(doc.name)
+
+    # Keep the document that is about to be returned to the client in step with the row we
+    # just wrote, so the form does not keep displaying the pre-submit/pre-cancel value.
+    if payment_status is not None:
+        doc.custom_payment_status = payment_status
 
 
 def update_from_purchase_invoice(doc, method=None):
